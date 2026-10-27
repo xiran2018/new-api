@@ -146,6 +146,7 @@ function PriceField({
 }
 
 type TierPriceFieldsProps = {
+  imageCount?: boolean
   billingUnit?: 'token' | 'request'
   fixedPrice?: string
   onBillingUnitChange?: (unit: 'token' | 'request') => void
@@ -181,6 +182,8 @@ export function TierPriceFields(props: TierPriceFieldsProps) {
       label={
         variable.key === 'cc' && props.prices.cc1h !== undefined
           ? t('Cache Creation (5m)')
+          : variable.key === 'cc' && props.prices.cc12h !== undefined
+            ? t('Cache Creation (30m)')
           : t(variable.label)
       }
       value={props.prices[variable.key] ?? 0}
@@ -204,7 +207,10 @@ export function TierPriceFields(props: TierPriceFieldsProps) {
     <Select
       items={[
         { value: 'token', label: t('Per token') },
-        { value: 'request', label: t('Per-call') },
+        {
+          value: 'request',
+          label: props.imageCount ? t('Price per image') : t('Per-call'),
+        },
       ]}
       value={props.billingUnit ?? 'token'}
       onValueChange={(value) => {
@@ -234,10 +240,12 @@ export function TierPriceFields(props: TierPriceFieldsProps) {
         {billingControl}
         <PriceField
           currency={props.currency}
-          label={t('Price per request')}
+          label={
+            props.imageCount ? t('Price per image') : t('Price per request')
+          }
           value={props.fixedPrice ?? ''}
           onChange={(value) => props.onFixedPriceChange?.(value)}
-          hint={`${props.currency.symbol}/${t('request')}`}
+          hint={`${props.currency.symbol}/${props.imageCount ? t('image') : t('request')}`}
           invalid={props.invalidVariables?.includes('fixed')}
           addonKey='fixed'
           addonScope={props.scope}

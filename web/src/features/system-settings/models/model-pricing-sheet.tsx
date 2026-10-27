@@ -102,6 +102,7 @@ import {
   laneConfigs,
   ratioFieldByLane,
   toNumberOrNull,
+  usesTaskModelPricing,
   type LaneKey,
   type ModelPricingFormValues,
   type ModelRatioData,
@@ -256,6 +257,7 @@ export const ModelPricingEditorPanel = forwardRef<
     Record<string, string>
   >({})
   const [editorReloadToken, setEditorReloadToken] = useState(0)
+  const [ordinaryPricingModel, setOrdinaryPricingModel] = useState<string | null>(null)
   const autoSwitchedForRef = useRef<string | null>(null)
   const isEditMode = !!editData
   const hasLegacyPricing =
@@ -351,6 +353,9 @@ export const ModelPricingEditorPanel = forwardRef<
   const taskUsageExamples =
     usageExamplesByModel.get(watchedValues.name.trim()) ??
     pluginVariants?.find((variant) => !variant.stale)?.usage_examples
+  const usesTaskPricing =
+    ordinaryPricingModel !== watchedValues.name &&
+    usesTaskModelPricing(editData, taskUsageSchema, pluginVariants)
   const defaultTaskBillingExpr = useMemo(
     () =>
       taskUsageSchema
@@ -362,6 +367,7 @@ export const ModelPricingEditorPanel = forwardRef<
     [taskUsageSchema]
   )
   const resolvedBillingExpr =
+    usesTaskPricing &&
     taskUsageSchema &&
     (!billingExpr || billingExpr === DEFAULT_TOKEN_BILLING_EXPR)
       ? defaultTaskBillingExpr
@@ -371,6 +377,7 @@ export const ModelPricingEditorPanel = forwardRef<
     conversionGeneration.current += 1
     setConversionReason('')
     setPluginExpressions(editData?.pluginBillingExpr ?? {})
+    setOrdinaryPricingModel(null)
     setWasConverted(false)
     setConversionPreview(null)
     const nextLaneState = createInitialLaneState(editData)
@@ -802,6 +809,31 @@ export const ModelPricingEditorPanel = forwardRef<
     setEditorReloadToken((token) => token + 1)
   }
 
+  const configureOrdinaryPricing = () => {
+    const inheritedExpression = combineBillingExpr(
+      resolvedBillingExpr,
+      requestRuleExpr
+    )
+    setPluginExpressions((current) => {
+      const next = { ...current }
+      for (const variant of pluginVariants ?? []) {
+        if (!variant.stale && !Object.hasOwn(next, variant.plugin_key)) {
+          next[variant.plugin_key] = inheritedExpression
+        }
+      }
+      return next
+    })
+    setOrdinaryPricingModel(watchedValues.name)
+    setPricingMode('tiered_expr')
+    setBillingExpr(
+      taskUsageSchema?.image_count?.unit === 'count'
+        ? 'tier("image", fixed(0)) * image_count'
+        : DEFAULT_TOKEN_BILLING_EXPR
+    )
+    setRequestRuleExpr('')
+    setEditorReloadToken((token) => token + 1)
+  }
+
   useImperativeHandle(
     ref,
     () => ({
@@ -826,7 +858,7 @@ export const ModelPricingEditorPanel = forwardRef<
     [form, validatePricingValues, buildSubmitData]
   )
 
-  const expressionEditor = taskUsageSchema ? (
+  const expressionEditor = usesTaskPricing && taskUsageSchema ? (
     <TaskUsagePricingEditor
       currency={currency}
       key={`${editorReloadToken}:${watchedValues.name}`}
@@ -945,6 +977,8 @@ export const ModelPricingEditorPanel = forwardRef<
                     pricingMode === 'tiered_expr' ? 'tiered_expr' : 'ratio'
                   }
                   currency={currency}
+                  ordinaryPricing={!usesTaskPricing}
+                  onConfigureOrdinaryPricing={configureOrdinaryPricing}
                 >
                   <Tabs
                     key={editorReloadToken}
@@ -961,7 +995,7 @@ export const ModelPricingEditorPanel = forwardRef<
                   >
                     <TabsList
                       className={cn(
-                        'grid h-auto w-full',
+                        'w-full flex-wrap group-data-horizontal/tabs:h-auto',
                         additionalPricingTab ? 'grid-cols-2 sm:grid-cols-4' : 'grid-cols-3'
                       )}
                     >

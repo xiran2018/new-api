@@ -72,6 +72,8 @@ export type VisualBillingDocument = {
   root: VisualPricingNode
   /** Optional shared input section rendered before the output pricing tree. */
   shared?: { id: string; prices: VisualPrice[] }
+  /** The expression is multiplied by image_count for per-image billing. */
+  imageCount?: boolean
 }
 export type VisualBillingIssue = { id: string; message: string }
 export type VisualBillingSerialization =
@@ -272,13 +274,26 @@ function readVisualPricing(node: ExpressionNode): VisualPricingNode | null {
   }
 }
 
+function imageCountPricingRoot(node: ExpressionNode): ExpressionNode | null {
+  if (node.kind !== 'binary' || node.operator !== '*') return null
+  if (node.right.kind === 'variable' && node.right.name === 'image_count') {
+    return node.left
+  }
+  if (node.left.kind === 'variable' && node.left.name === 'image_count') {
+    return node.right
+  }
+  return null
+}
+
 export function parseVisualBillingDocument(
   source: string
 ): VisualBillingDocument | null {
   const compiled = compileBillingExpression(source)
   if (compiled.status !== 'ready') return null
-  if (compiled.ast.kind === 'binary' && compiled.ast.operator === '+') {
-    const terms = flattenBinary(compiled.ast.left, '+')
+  const pricing = imageCountPricingRoot(compiled.ast) ?? compiled.ast
+  const imageCount = pricing !== compiled.ast
+  if (pricing.kind === 'binary' && pricing.operator === '+') {
+    const terms = flattenBinary(pricing.left, '+')
     const prices: VisualPrice[] = []
     const valid = terms.every((term) => {
       if (term.kind !== 'binary' || term.operator !== '*' || term.left.kind !== 'variable' || term.left.name === 'image_count' || term.left.name === 'len' || term.right.kind !== 'literal' || typeof term.right.value !== 'number' || term.right.value < 0) return false
@@ -287,19 +302,20 @@ export function parseVisualBillingDocument(
       prices.push({ variable, value: String(term.right.value), origin: term })
       return true
     })
-    const output = valid ? readVisualPricing(compiled.ast.right) : null
+    const output = valid ? readVisualPricing(pricing.right) : null
     if (valid && output) {
       const document: VisualBillingDocument = {
         source,
         root: output,
         shared: { id: `shared-${compiled.ast.start}-${compiled.ast.end}`, prices },
+        imageCount,
       }
       return serializeVisualBillingDocument(document).ok ? document : null
     }
   }
-  const root = readVisualPricing(compiled.ast)
+  const root = readVisualPricing(pricing)
   if (!root) return null
-  const document = { source, root }
+  const document = { source, root, imageCount }
   return serializeVisualBillingDocument(document).ok ? document : null
 }
 
@@ -584,6 +600,13 @@ export function serializeVisualBillingDocument(
     })
     body = `(${terms.join(' + ')}) + (${body})`
   }
+  if (
+    document.imageCount &&
+    document.root.kind === 'branch' &&
+    document.root.origin?.kind !== 'conditional'
+  ) {
+    body = `(${body})`
+  }
   if (issues.length > 0) return { ok: false, issues }
   const original = compileBillingExpression(document.source)
   if (original.status !== 'ready') {
@@ -598,10 +621,25 @@ export function serializeVisualBillingDocument(
       ],
     }
   }
+  const pricingOrigin = document.imageCount
+    ? imageCountPricingRoot(original.ast)
+    : original.ast
+  if (!pricingOrigin) {
+    return {
+      ok: false,
+      issues: [
+        {
+          id: document.root.id,
+          message:
+            'This expression cannot be edited visually without losing information.',
+        },
+      ],
+    }
+  }
   const source =
-    document.source.slice(0, original.ast.start) +
+    document.source.slice(0, pricingOrigin.start) +
     body +
-    document.source.slice(original.ast.end)
+    document.source.slice(pricingOrigin.end)
   if (compileBillingExpression(source).status !== 'ready') {
     return {
       ok: false,

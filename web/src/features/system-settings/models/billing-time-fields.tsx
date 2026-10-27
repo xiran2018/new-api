@@ -50,6 +50,7 @@ const PROBE_LABELS: Record<VisualComparison['probe'], string> = {
   cr: 'Cache read tokens',
   cc: 'Cache creation tokens',
   cc1h: '1-hour cache creation tokens',
+  cc12h: '12-hour cache creation tokens',
   img: 'Image input tokens',
   img_cr: 'Cached image input tokens',
   img_o: 'Image output tokens',

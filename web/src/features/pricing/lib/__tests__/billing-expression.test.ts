@@ -52,6 +52,7 @@ const extras: ExtraTokenValues = {
   cacheReadTokens: 100,
   cacheCreateTokens: 0,
   cacheCreate1hTokens: 0,
+  cacheCreate12hTokens: 0,
   imageTokens: 0,
   imageOutputTokens: 0,
   imageCacheTokens: 0,
@@ -229,7 +230,7 @@ test('evaluates and round-trips separate image cache prices including an explici
       cacheReadTokens: 100,
       imageTokens: 400,
       imageCacheTokens: 200,
-    }).len
+    }, source).len
   ).toBe(1000)
   assert(document)
   const regenerated = serializeVisualBillingDocument(document)
