@@ -693,10 +693,10 @@ test('opens mixed cache prices as custom and confirms removal before switching t
   )
   expect(
     screen.getByRole('textbox', { name: 'Claude cache write (1h) price' })
-  ).toHaveValue('5')
+  ).toHaveValue('5.000')
   expect(
     screen.getByRole('textbox', { name: 'GPT cache write (12h) price' })
-  ).toHaveValue('10')
+  ).toHaveValue('10.000')
   expect(onBillingExprChange).not.toHaveBeenCalled()
   const user = userEvent.setup()
   await user.click(screen.getByRole('button', { name: 'GPT' }))
@@ -1161,10 +1161,10 @@ test('keeps an OpenAI 12-hour cache write price through edits and labels the def
   const tier = within(screen.getByRole('group', { name: 'Pricing tier base' }))
   expect(
     tier.getByRole('textbox', { name: 'Cache create (30m) price' })
-  ).toHaveValue('12.5')
+  ).toHaveValue('12.500')
   expect(
     tier.getByRole('textbox', { name: 'Cache create (12h) price' })
-  ).toHaveValue('25')
+  ).toHaveValue('25.000')
   expect(
     tier.queryByRole('checkbox', { name: 'Include Cache create (1h) price' })
   ).not.toBeInTheDocument()
@@ -1185,7 +1185,7 @@ test('keeps an OpenAI 12-hour cache write price through edits and labels the def
   )
   expect(
     tier.getByRole('textbox', { name: 'Cache create (30m) price' })
-  ).toHaveValue('12.5')
+  ).toHaveValue('12.500')
 })
 
 describe('visual time billing editor', () => {
