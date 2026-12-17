@@ -24,6 +24,7 @@ import (
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/relay/helper"
 	"github.com/QuantumNous/new-api/relay/requestplugin"
+	relaydto "github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
@@ -160,7 +161,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		newAPIError = types.NewError(err, types.ErrorCodeGenRelayInfoFailed)
 		return
 	}
-	if imageRequest, ok := request.(*taskdto.ImageRequest); ok {
+	if imageRequest, ok := request.(*relaydto.ImageRequest); ok {
 		billingInput, billingErr := helper.BuildImageBillingExprRequestInput(imageRequest, relayInfo.RequestHeaders)
 		if billingErr != nil {
 			newAPIError = types.NewError(billingErr, types.ErrorCodeInvalidRequest, types.ErrOptionWithStatusCode(http.StatusBadRequest))
@@ -168,7 +169,7 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		}
 		relayInfo.BillingRequestInput = &billingInput
 	}
-	if audioRequest, ok := request.(*taskdto.AudioRequest); ok {
+	if audioRequest, ok := request.(*relaydto.AudioRequest); ok {
 		billingInput, billingErr := helper.BuildAudioBillingExprRequestInput(audioRequest, relayInfo.RequestHeaders)
 		if billingErr != nil {
 			newAPIError = types.NewError(billingErr, types.ErrorCodeInvalidRequest, types.ErrOptionWithStatusCode(http.StatusBadRequest))
