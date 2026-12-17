@@ -26,6 +26,8 @@ import { TierPriceFields } from '../tier-price-fields'
 test('shows audio-duration prices with six decimals without changing other price fields', () => {
   render(
     <TierPriceFields
+      cacheMode='generic'
+      onCacheModeChange={vi.fn()}
       currency={USD_PRICING_CURRENCY}
       prices={{ p: 1, img: 1, aud_s: 0.00022 }}
       onChange={vi.fn()}

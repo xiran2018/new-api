@@ -1039,6 +1039,11 @@ export function VisualBillingDocumentEditor(props: {
             {t('These input prices are applied once before the selected output price branch.')}
           </p>
           <TierPriceFields
+            cacheMode={getCachePricingMode(
+              shared.prices.map((price) => price.variable),
+              props.modelName
+            )}
+            onCacheModeChange={() => undefined}
             currency={props.currency}
             billingUnit='token'
             fixedPrice=''
