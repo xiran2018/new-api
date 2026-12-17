@@ -162,20 +162,43 @@ func PreWssConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, usag
 	return quota, nil
 }
 
+// BuildRealtimeTieredTokenParams normalizes the OpenAI Realtime usage shape
+// into the modality-aware billing parameters used by ordinary requests.
+func BuildRealtimeTieredTokenParams(usage *dto.RealtimeUsage, usedVars map[string]bool) billingexpr.TokenParams {
+	if usage == nil {
+		return billingexpr.TokenParams{}
+	}
+	normalized := &dto.Usage{
+		PromptTokens:           usage.InputTokens,
+		CompletionTokens:       usage.OutputTokens,
+		PromptTokensDetails:    usage.InputTokenDetails,
+		CompletionTokenDetails: usage.OutputTokenDetails,
+	}
+	return BuildTieredTokenParams(normalized, false, usedVars)
+}
+
 func PostWssConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, modelName string,
 	usage *dto.RealtimeUsage, extraContent []*common.Message) {
 
+	liveSessionSeconds := time.Since(relayInfo.StartTime).Seconds()
+	if liveSessionSeconds < 0 {
+		liveSessionSeconds = 0
+	}
 	var tieredResult *billingexpr.TieredResult
-	tieredOk, tieredQuota, tieredRes := TryTieredSettle(relayInfo, billingexpr.TokenParams{
-		P:   float64(usage.InputTokens),
-		C:   float64(usage.OutputTokens),
-		Len: float64(usage.InputTokens),
-	})
+	var tieredUsedVars map[string]bool
+	if snap := relayInfo.TieredBillingSnapshot; snap != nil {
+		tieredUsedVars = billingexpr.UsedVarsByHash(snap.ExprString, snap.ExprHash)
+	}
+	tieredOk, tieredQuota, tieredRes := TryTieredSettleWithUsage(
+		relayInfo,
+		BuildRealtimeTieredTokenParams(usage, tieredUsedVars),
+		map[string]any{"live_session_seconds": liveSessionSeconds},
+	)
 	if tieredOk {
 		tieredResult = tieredRes
 	}
 
-	useTimeSeconds := time.Now().Unix() - relayInfo.StartTime.Unix()
+	useTimeSeconds := int64(liveSessionSeconds)
 	textInputTokens := usage.InputTokenDetails.TextTokens
 	textOutTokens := usage.OutputTokenDetails.TextTokens
 
