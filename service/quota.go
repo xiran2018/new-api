@@ -85,24 +85,26 @@ func calculateAudioQuota(info QuotaInfo) (int, *common.QuotaClamp) {
 	return common.QuotaFromDecimalChecked(quota)
 }
 
-func PreWssConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, usage *dto.RealtimeUsage) error {
+// PreWssConsumeQuota charges the usage of one Realtime response and returns
+// the quota it charged.
+func PreWssConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, usage *dto.RealtimeUsage) (int, error) {
 	// Tiered Realtime requests are reserved when the billing session starts and
 	// settled once with cumulative token and connection-duration usage. Charging
 	// every response.done through the legacy ratio path would double charge them.
 	if relayInfo.TieredBillingSnapshot != nil {
-		return nil
+		return 0, nil
 	}
 	if relayInfo.UsePrice {
-		return nil
+		return 0, nil
 	}
 	userQuota, err := model.GetUserQuota(relayInfo.UserId, false)
 	if err != nil {
-		return err
+		return 0, err
 	}
 
 	token, err := model.GetTokenByKey(strings.TrimPrefix(relayInfo.TokenKey, "sk-"), false)
 	if err != nil {
-		return err
+		return 0, err
 	}
 
 	modelName := relayInfo.OriginModelName
@@ -145,62 +147,35 @@ func PreWssConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, usag
 	noteQuotaClamp(relayInfo, clamp)
 
 	if userQuota < quota {
-		return fmt.Errorf("user quota is not enough, user quota: %s, need quota: %s", logger.FormatQuota(userQuota), logger.FormatQuota(quota))
+		return 0, fmt.Errorf("user quota is not enough, user quota: %s, need quota: %s", logger.FormatQuota(userQuota), logger.FormatQuota(quota))
 	}
 
 	if !token.UnlimitedQuota && token.RemainQuota < quota {
-		return fmt.Errorf("token quota is not enough, token remain quota: %s, need quota: %s", logger.FormatQuota(token.RemainQuota), logger.FormatQuota(quota))
+		return 0, fmt.Errorf("token quota is not enough, token remain quota: %s, need quota: %s", logger.FormatQuota(token.RemainQuota), logger.FormatQuota(quota))
 	}
 
 	err = PostConsumeQuota(relayInfo, quota, 0, false)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	logger.LogInfo(ctx, common.LogText("realtime streaming consume quota success, quota: %d", quota))
-	return nil
-}
-
-// BuildRealtimeTieredTokenParams normalizes the OpenAI Realtime usage shape into
-// the same modality-aware billing parameters used by ordinary OpenAI responses.
-// Keeping this adapter next to BuildTieredTokenParams prevents WebSocket billing
-// from silently falling back to aggregate input/output tokens.
-func BuildRealtimeTieredTokenParams(usage *dto.RealtimeUsage, usedVars map[string]bool) billingexpr.TokenParams {
-	if usage == nil {
-		return billingexpr.TokenParams{}
-	}
-	normalized := &dto.Usage{
-		PromptTokens:           usage.InputTokens,
-		CompletionTokens:       usage.OutputTokens,
-		PromptTokensDetails:    usage.InputTokenDetails,
-		CompletionTokenDetails: usage.OutputTokenDetails,
-	}
-	return BuildTieredTokenParams(normalized, false, usedVars)
+	return quota, nil
 }
 
 func PostWssConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, modelName string,
 	usage *dto.RealtimeUsage, extraContent []*common.Message) {
 
-	liveSessionSeconds := time.Since(relayInfo.StartTime).Seconds()
-	if liveSessionSeconds < 0 {
-		liveSessionSeconds = 0
-	}
 	var tieredResult *billingexpr.TieredResult
-	var tieredUsedVars map[string]bool
-	var liveSessionBilling bool
-	if snap := relayInfo.TieredBillingSnapshot; snap != nil {
-		tieredUsedVars = billingexpr.UsedVarsByHash(snap.ExprString, snap.ExprHash)
-		liveSessionBilling = billingexpr.UsedUsageKeys(snap.ExprString)["live_session_seconds"]
-	}
-	tieredOk, tieredQuota, tieredRes := TryTieredSettleWithUsage(
-		relayInfo,
-		BuildRealtimeTieredTokenParams(usage, tieredUsedVars),
-		map[string]any{"live_session_seconds": liveSessionSeconds},
-	)
+	tieredOk, tieredQuota, tieredRes := TryTieredSettle(relayInfo, billingexpr.TokenParams{
+		P:   float64(usage.InputTokens),
+		C:   float64(usage.OutputTokens),
+		Len: float64(usage.InputTokens),
+	})
 	if tieredOk {
 		tieredResult = tieredRes
 	}
 
-	useTimeSeconds := int64(liveSessionSeconds)
+	useTimeSeconds := time.Now().Unix() - relayInfo.StartTime.Unix()
 	textInputTokens := usage.InputTokenDetails.TextTokens
 	textOutTokens := usage.OutputTokenDetails.TextTokens
 
@@ -256,8 +231,7 @@ func PostWssConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, mod
 	}
 
 	// record all the consume log even if quota is 0
-	settledLiveSession := liveSessionBilling && tieredResult != nil && liveSessionSeconds > 0
-	if totalTokens == 0 && !settledLiveSession {
+	if totalTokens == 0 {
 		// in this case, must be some error happened
 		// we cannot just return, because we may have to return the pre-consumed quota
 		quota = 0
@@ -277,7 +251,6 @@ func PostWssConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, mod
 	logContent = append(logContent, extraContent...)
 	other := GenerateWssOtherInfo(ctx, relayInfo, usage, modelRatio, groupRatio,
 		completionRatio.InexactFloat64(), audioRatio.InexactFloat64(), audioCompletionRatio.InexactFloat64(), modelPrice, relayInfo.PriceData.GroupRatioInfo.GroupSpecialRatio)
-	other.SetPublic("live_session_seconds", liveSessionSeconds)
 	if tieredResult != nil {
 		InjectTieredBillingInfo(other, relayInfo, tieredResult)
 	}
@@ -511,27 +484,37 @@ func postConsumeQuotaWithResult(relayInfo *relaycommon.RelayInfo, quota int, pre
 
 	if sendEmail {
 		if (quota + preConsumedQuota) != 0 {
-			checkAndSendQuotaNotify(relayInfo, quota, preConsumedQuota)
+			checkAndSendQuotaNotify(relayInfo)
 		}
 	}
 
 	return result, nil
 }
 
-func checkAndSendQuotaNotify(relayInfo *relaycommon.RelayInfo, quota int, preConsumedQuota int) {
+func checkAndSendQuotaNotify(relayInfo *relaycommon.RelayInfo) {
+	if relayInfo == nil {
+		return
+	}
+	userSetting := relayInfo.UserSetting
+	threshold, on := quotaReminderThreshold(userSetting)
+	if !on {
+		return
+	}
 	gopool.Go(func() {
-		userSetting := relayInfo.UserSetting
-		// UserQuota is the balance before this request; quota plus
-		// preConsumedQuota is what the request finally cost.
-		balanceAfter := relayInfo.UserQuota - (quota + preConsumedQuota)
-		if !quotaReminderDue(userSetting, int64(relayInfo.UserQuota), int64(balanceAfter)) {
+		balanceAfter, due := walletQuotaReminderDue(relayInfo.UserId, threshold)
+		if !due {
 			return
 		}
 		lang := userSetting.Language
 		prompt := i18n.Translate(lang, i18n.MsgNotifyQuotaLowTitle)
 		content, values := quotaNotifyContent(lang, userSetting.NotifyType, prompt, logger.FormatQuota(balanceAfter))
-		err := NotifyUser(relayInfo.UserId, relayInfo.UserEmail, relayInfo.UserSetting, dto.NewNotify(dto.NotifyTypeQuotaExceed, prompt, content, values))
+		err := NotifyUser(relayInfo.UserId, relayInfo.UserEmail, userSetting, dto.NewNotify(dto.NotifyTypeQuotaExceed, prompt, content, values))
 		if err != nil {
+			if !errors.Is(err, errNotificationLimitExceeded) {
+				if clearErr := model.ClearWalletQuotaReminder(relayInfo.UserId); clearErr != nil {
+					common.SysLog(common.LogText("failed to clear the quota reminder mark of user %d: %s", relayInfo.UserId, clearErr.Error()))
+				}
+			}
 			common.SysError(common.LogText("failed to send quota notify to user %d: %s", relayInfo.UserId, err.Error()))
 		}
 	})
@@ -563,24 +546,50 @@ func checkAndSendSubscriptionQuotaNotify(relayInfo *relaycommon.RelayInfo) {
 	})
 }
 
-// quotaReminderDue reports whether a charge that moved a balance (wallet or
-// subscription) from before to after earns a low-balance reminder. The site
-// and the user must both have reminders on, and the charge must cross the
-// user's threshold, or the site default when the user set none. A balance
-// already below the threshold earns nothing more until a top-up lifts it back
-// above, so a user gets one reminder per drop.
+// walletQuotaReminderDue checks the settled wallet balance against threshold
+// and claims the per-drop reminder latch on the first settlement below the
+// line. Checking the settled balance instead of subtracting one request's cost
+// from RelayInfo.UserQuota catches concurrent requests that cross the
+// threshold together while still reminding once per drop.
+func walletQuotaReminderDue(userId int, threshold float64) (int, bool) {
+	balance, err := model.GetSettledUserQuota(userId)
+	if err != nil {
+		common.SysError(common.LogText("failed to read the balance for the quota reminder of user %d: %s", userId, err.Error()))
+		return 0, false
+	}
+	due, err := model.ClaimWalletQuotaReminder(userId, float64(balance) < threshold)
+	if err != nil {
+		common.SysError(common.LogText("failed to record the quota reminder of user %d: %s", userId, err.Error()))
+		return balance, false
+	}
+	return balance, due
+}
+
+// quotaReminderDue reports whether a charge that moved a subscription balance
+// from before to after earns a low-balance reminder. The site and the user
+// must both have reminders on, and the charge must cross the user's threshold,
+// or the site default when the user set none. A balance already below the
+// threshold earns nothing more until a top-up lifts it back above, so a user
+// gets one reminder per drop.
 func quotaReminderDue(userSetting dto.UserSetting, before int64, after int64) bool {
+	threshold, on := quotaReminderThreshold(userSetting)
+	return on && float64(before) >= threshold && float64(after) < threshold
+}
+
+// quotaReminderThreshold returns the active reminder threshold for a user and
+// whether low-balance reminders are enabled by both the site and the user.
+func quotaReminderThreshold(userSetting dto.UserSetting) (float64, bool) {
 	if !common.QuotaRemindEnabled {
-		return false
+		return 0, false
 	}
 	if userSetting.QuotaWarningEnabled != nil && !*userSetting.QuotaWarningEnabled {
-		return false
+		return 0, false
 	}
 	threshold := float64(common.QuotaRemindThreshold)
 	if userSetting.QuotaWarningThreshold != 0 {
 		threshold = userSetting.QuotaWarningThreshold
 	}
-	return float64(before) >= threshold && float64(after) < threshold
+	return threshold, true
 }
 
 // quotaNotifyContent renders a low-quota notice in the user's saved language.

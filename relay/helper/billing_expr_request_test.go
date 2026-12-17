@@ -93,7 +93,7 @@ func TestResolveIncomingBillingExprRequestInput(t *testing.T) {
 		RequestHeaders: map[string]string{"Content-Type": "application/json"},
 	}
 
-	input, err := ResolveIncomingBillingExprRequestInput(ctx, info)
+	input, err := ResolveIncomingBillingExprRequestInput(ctx, info, true)
 	require.NoError(t, err)
 	require.Equal(t, body, input.Body)
 	require.Equal(t, "application/json", input.Headers["Content-Type"])
@@ -128,7 +128,7 @@ func TestResolveIncomingBillingExprRequestInputKeepsUsageFacts(t *testing.T) {
 	info := &relaycommon.RelayInfo{BillingRequestInput: &billingexpr.RequestInput{
 		Usage: map[string]any{"resolution": "2K", "output_images": float64(2)},
 	}}
-	input, err := ResolveIncomingBillingExprRequestInput(nil, info)
+	input, err := ResolveIncomingBillingExprRequestInput(nil, info, false)
 	require.NoError(t, err)
 	require.Equal(t, "2K", input.Usage["resolution"])
 	require.Equal(t, float64(2), input.Usage["output_images"])
