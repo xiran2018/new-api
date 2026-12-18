@@ -598,7 +598,7 @@ test('keeps Gemini cache reading separate from storage charges', () => {
     screen.getByRole('button', { name: 'Generic / Gemini' })
   ).toHaveAttribute('aria-pressed', 'true')
   expect(screen.getByRole('textbox', { name: 'Cache read price' })).toHaveValue(
-    '0'
+    '0.000'
   )
   expect(
     screen.queryByRole('textbox', { name: /Cache create/ })
