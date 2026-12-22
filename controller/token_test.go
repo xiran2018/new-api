@@ -210,7 +210,82 @@ func newAuthenticatedContext(t *testing.T, method string, target string, body an
 		ctx.Request.Header.Set("Content-Type", "application/json")
 	}
 	ctx.Set("id", userID)
+	// Token tests historically exercised the privileged token-management path.
+	// Tests that cover ordinary-user restrictions override this explicitly.
+	ctx.Set("role", common.RoleAdminUser)
 	return ctx, recorder
+}
+
+func TestAddTokenRejectsUnlimitedQuotaForCommonUser(t *testing.T) {
+	db := setupTokenControllerTestDB(t)
+	request := map[string]any{
+		"name":            "ordinary-unlimited",
+		"expired_time":    -1,
+		"remain_quota":    500000,
+		"unlimited_quota": true,
+	}
+	ctx, recorder := newAuthenticatedContext(t, http.MethodPost, "/api/token/", request, 1)
+	ctx.Set("role", common.RoleCommonUser)
+	AddToken(ctx)
+
+	response := decodeAPIResponse(t, recorder)
+	assert.False(t, response.Success)
+	assert.Contains(t, response.Message, "administrators")
+	var count int64
+	require.NoError(t, db.Model(&model.Token{}).Count(&count).Error)
+	assert.Zero(t, count)
+}
+
+func TestAddTokenAllowsUnlimitedQuotaForAdministrator(t *testing.T) {
+	db := setupTokenControllerTestDB(t)
+	request := map[string]any{
+		"name":            "admin-unlimited",
+		"expired_time":    -1,
+		"remain_quota":    0,
+		"unlimited_quota": true,
+	}
+	ctx, recorder := newAuthenticatedContext(t, http.MethodPost, "/api/token/", request, 1)
+	ctx.Set("role", common.RoleAdminUser)
+	AddToken(ctx)
+
+	response := decodeAPIResponse(t, recorder)
+	require.True(t, response.Success, response.Message)
+	var token model.Token
+	require.NoError(t, db.Where("name = ?", "admin-unlimited").First(&token).Error)
+	assert.True(t, token.UnlimitedQuota)
+}
+
+func TestUpdateTokenRejectsUnlimitedQuotaForCommonUser(t *testing.T) {
+	db := setupTokenControllerTestDB(t)
+	token := &model.Token{
+		UserId:         1,
+		Name:           "ordinary-token",
+		Key:            "ordinary-token-key",
+		Status:         common.TokenStatusEnabled,
+		CreatedTime:    1,
+		AccessedTime:   1,
+		ExpiredTime:    -1,
+		RemainQuota:    500000,
+		UnlimitedQuota: false,
+	}
+	require.NoError(t, db.Create(token).Error)
+	request := map[string]any{
+		"id":              token.Id,
+		"name":            token.Name,
+		"expired_time":    -1,
+		"remain_quota":    500000,
+		"unlimited_quota": true,
+		"status":          common.TokenStatusEnabled,
+	}
+	ctx, recorder := newAuthenticatedContext(t, http.MethodPut, "/api/token/", request, 1)
+	ctx.Set("role", common.RoleCommonUser)
+	UpdateToken(ctx)
+
+	response := decodeAPIResponse(t, recorder)
+	assert.False(t, response.Success)
+	var saved model.Token
+	require.NoError(t, db.First(&saved, token.Id).Error)
+	assert.False(t, saved.UnlimitedQuota)
 }
 
 func decodeAPIResponse(t *testing.T, recorder *httptest.ResponseRecorder) tokenAPIResponse {

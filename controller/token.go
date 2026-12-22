@@ -54,6 +54,20 @@ func maxTokenQuota() int {
 	return quota
 }
 
+// validateUnlimitedQuotaPermission prevents ordinary users from creating or
+// re-enabling unlimited tokens. Unlimited tokens bypass token-level quota
+// accounting and must only be issued by an administrator or root operator.
+// The dashboard authentication middleware always populates the role context;
+// treating a missing role as an ordinary user is intentional fail-closed
+// behaviour for direct handler calls and malformed requests.
+func validateUnlimitedQuotaPermission(c *gin.Context, unlimited bool) bool {
+	if !unlimited || c.GetInt("role") >= common.RoleAdminUser {
+		return true
+	}
+	common.ApiErrorT(c, "Only administrators can create or update unlimited quota tokens")
+	return false
+}
+
 func buildMaskedTokenResponse(token *model.Token) *tokenResponse {
 	if token == nil {
 		return nil
@@ -308,6 +322,9 @@ func AddToken(c *gin.Context) {
 		common.ApiErrorT(c, "Token name is too long")
 		return
 	}
+	if !validateUnlimitedQuotaPermission(c, token.UnlimitedQuota) {
+		return
+	}
 	params := tokenAuditParams(c)
 	params["name"] = token.Name
 	// 非无限额度时，检查额度值是否超出有效范围
@@ -415,6 +432,9 @@ func UpdateToken(c *gin.Context) {
 	}
 	if len(token.Name) > 50 {
 		common.ApiErrorT(c, "Token name is too long")
+		return
+	}
+	if !validateUnlimitedQuotaPermission(c, token.UnlimitedQuota) {
 		return
 	}
 	if !token.UnlimitedQuota {
