@@ -326,16 +326,17 @@ func Register(c *gin.Context) {
 			common.SysLog(common.LogText("failed to generate token key: %s", err.Error()))
 			return
 		}
-		// 生成默认令牌
+		// 生成默认令牌。默认关闭；即使显式开启，也只能生成有限额度
+		// Token，普通注册用户绝不能通过注册流程获得无限额度。
 		token := model.Token{
 			UserId:             insertedUser.Id, // 使用插入后的用户ID
 			Name:               i18n.T(c, i18n.MsgUserDefaultTokenName, map[string]any{"Username": cleanUser.Username}),
 			Key:                key,
 			CreatedTime:        common.GetTimestamp(),
 			AccessedTime:       common.GetTimestamp(),
-			ExpiredTime:        -1,     // 永不过期
-			RemainQuota:        500000, // 示例额度
-			UnlimitedQuota:     true,
+			ExpiredTime:        -1, // 永不过期
+			RemainQuota:        common.QuotaForNewUser,
+			UnlimitedQuota:     false,
 			ModelLimitsEnabled: false,
 		}
 		token.AllowUserQuotaQuery = true

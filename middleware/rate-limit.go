@@ -210,6 +210,16 @@ func CriticalRateLimit() func(c *gin.Context) {
 	return defNext
 }
 
+// RegisterRateLimit protects account creation with a dedicated per-IP bucket.
+// It intentionally remains independent from CriticalRateLimit: login and
+// password-reset traffic must not be able to consume the registration budget.
+func RegisterRateLimit() func(c *gin.Context) {
+	if common.RegisterRateLimitEnable {
+		return rateLimitFactory(common.RegisterRateLimitNum, common.RegisterRateLimitDuration, "RG")
+	}
+	return defNext
+}
+
 // AuthRefreshRateLimit keeps session recovery independent from login and
 // verification attempts. It remains IP-limited, but ordinary authentication
 // traffic cannot exhaust the refresh bucket and force active users to sign in

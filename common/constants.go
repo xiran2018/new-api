@@ -235,6 +235,13 @@ var (
 	CriticalRateLimitNum            = 20
 	CriticalRateLimitDuration int64 = 20 * 60
 
+	// Registration has its own bucket so a burst of sign-ups cannot consume
+	// the shared critical-authentication allowance (or create a large number
+	// of accounts before an operator can react).
+	RegisterRateLimitEnable         = true
+	RegisterRateLimitNum            = 5
+	RegisterRateLimitDuration int64 = 60 * 60
+
 	UploadRateLimitNum            = 10
 	UploadRateLimitDuration int64 = 60
 

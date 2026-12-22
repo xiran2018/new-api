@@ -60,7 +60,19 @@ func (w *WalletFunding) Settle(delta int) error {
 		return nil
 	}
 	if delta > 0 {
-		return model.DecreaseUserQuota(w.userId, delta, false)
+		// Never turn a successful request into wallet debt.  The extra charge
+		// must pass through the same atomic, non-negative reservation used by
+		// pre-consumption.  This also protects the final settlement path when
+		// actual usage is higher than the estimate.
+		reserved, err := model.TryReserveUserQuota(w.userId, delta)
+		if err != nil {
+			return err
+		}
+		if !reserved {
+			return ErrInsufficientWalletQuota
+		}
+		w.consumed += delta
+		return nil
 	}
 	return model.IncreaseUserQuota(w.userId, -delta, false)
 }
