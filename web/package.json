@@ -50,7 +50,7 @@
     "@visactor/vchart": "^2.1.7",
     "ai": "^7.0.136",
     "auto-skeleton-react": "^1.0.5",
-    "axios": "^1.20.0",
+    "axios": "^1.23.0",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
     "cmdk": "^1.1.1",
@@ -65,7 +65,7 @@
     "motion": "^13.1.1",
     "nanoid": "^6.0.1",
     "next-themes": "^0.4.6",
-    "node-forge": "^1.4.0",
+    "node-forge": "^1.4.5",
     "qrcode.react": "^4.2.0",
     "react": "^19.2.8",
     "react-day-picker": "^10.0.1",
@@ -88,7 +88,7 @@
     "vaul": "^1.1.2",
     "yace": "^1.1.1",
     "yaml": "^2.9.0",
-    "zod": "^4.4.3",
+    "zod": "^4.6.7",
     "zustand": "^5.0.15"
   },
   "devDependencies": {
@@ -116,17 +116,26 @@
   },
   "overrides": {
     "dompurify": "3.5.1",
-    "fast-uri": "3.1.2",
+    "fast-uri": "3.1.9",
     "hono": "4.12.22",
     "ip-address": "10.2.0",
     "js-cookie": "3.0.7",
     "katex": "0.18.2",
-    "mermaid": "11.15.0",
+    "mermaid": "11.17.2",
     "minimatch": "11.0.13",
     "minimist": "1.2.8",
-    "postcss": "8.5.15",
-    "qs": "6.15.2",
-    "uuid": "14.0.0"
+    "postcss": "8.5.35",
+    "qs": "6.15.5",
+    "uuid": "14.0.0",
+    "colord": "2.14.1",
+    "cross-spawn": "7.1.2",
+    "decode-uri-component": "0.5.1",
+    "es-toolkit": "1.54.0",
+    "follow-redirects": "1.16.3",
+    "parse5": "8.1.1",
+    "seroval": "1.9.5",
+    "undici": "7.30.5",
+    "zod": "4.6.7"
   },
   "packageManager": "bun@1.4.4"
 }
