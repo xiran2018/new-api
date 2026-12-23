@@ -594,6 +594,47 @@ func countLogs(t *testing.T) int64 {
 // Legacy Midjourney billing tests
 // ===========================================================================
 
+func TestPreConsumeMidjourneyQuotaReservesAndRefundsWalletAndToken(t *testing.T) {
+	truncate(t)
+	const userID, tokenID, quota = 55, 55, 3000
+	seedUser(t, userID, 10000)
+	seedToken(t, tokenID, userID, "sk-midjourney-reservation", 5000)
+
+	info := &relaycommon.RelayInfo{
+		UserId:    userID,
+		TokenId:   tokenID,
+		TokenKey:  "sk-midjourney-reservation",
+		UserQuota: 10000,
+	}
+	require.NoError(t, PreConsumeMidjourneyQuota(info, quota))
+	assert.Equal(t, quota, info.MidjourneyQuotaReserved)
+	assert.Equal(t, 7000, getUserQuota(t, userID))
+	assert.Equal(t, 2000, getTokenRemainQuota(t, tokenID))
+
+	RefundMidjourneyQuotaReservation(info)
+	assert.Zero(t, info.MidjourneyQuotaReserved)
+	assert.Equal(t, 10000, getUserQuota(t, userID))
+	assert.Equal(t, 5000, getTokenRemainQuota(t, tokenID))
+
+	// A repeated refund cannot credit either balance a second time.
+	RefundMidjourneyQuotaReservation(info)
+	assert.Equal(t, 10000, getUserQuota(t, userID))
+	assert.Equal(t, 5000, getTokenRemainQuota(t, tokenID))
+}
+
+func TestPreConsumeMidjourneyQuotaRollsBackWalletWhenTokenIsInsufficient(t *testing.T) {
+	truncate(t)
+	const userID, tokenID, quota = 56, 56, 3000
+	seedUser(t, userID, 10000)
+	seedToken(t, tokenID, userID, "sk-midjourney-token-short", 1000)
+
+	info := &relaycommon.RelayInfo{UserId: userID, TokenId: tokenID, TokenKey: "sk-midjourney-token-short"}
+	require.Error(t, PreConsumeMidjourneyQuota(info, quota))
+	assert.Zero(t, info.MidjourneyQuotaReserved)
+	assert.Equal(t, 10000, getUserQuota(t, userID))
+	assert.Equal(t, 1000, getTokenRemainQuota(t, tokenID))
+}
+
 func TestPrepareMidjourneyTaskBillingKeepsUnbilledMarkerClear(t *testing.T) {
 	task := &model.Midjourney{Quota: 900, TokenId: 7, BillingChannelId: 8}
 
@@ -670,7 +711,7 @@ func TestMidjourneyRefundRestoresEveryAccountingElementOnBillingChannel(t *testi
 	require.NoError(t, err)
 	require.True(t, prepared)
 	assert.Equal(t, chargedQuota, task.Quota)
-	assert.Zero(t, task.TokenId)
+	assert.Equal(t, tokenID, task.TokenId)
 	assert.Equal(t, billingChannelID, task.BillingChannelId)
 	require.NoError(t, task.Insert())
 
@@ -766,8 +807,6 @@ func TestSettleMidjourneyTaskBillingFundingFailureClearsMarkers(t *testing.T) {
 
 func TestSettleMidjourneyTaskBillingTokenFailureKeepsFundingRefundable(t *testing.T) {
 	truncate(t)
-	ctx := context.Background()
-
 	const userID, tokenID, channelID = 53, 53, 53
 	const initialUserQuota, initialTokenQuota, chargedQuota = 10000, 5000, 3000
 	seedUser(t, userID, initialUserQuota)
@@ -804,26 +843,38 @@ func TestSettleMidjourneyTaskBillingTokenFailureKeepsFundingRefundable(t *testin
 	billed, err := SettleMidjourneyTaskBilling(relayInfo, task, prepared)
 
 	require.Error(t, err)
-	require.True(t, billed)
-	assert.Equal(t, initialUserQuota-chargedQuota, getUserQuota(t, userID))
+	assert.False(t, billed)
+	assert.Equal(t, initialUserQuota, getUserQuota(t, userID))
 	assert.Equal(t, initialTokenQuota, getTokenRemainQuota(t, tokenID))
 	assert.Zero(t, getTokenUsedQuota(t, tokenID))
 	persisted := getMidjourneyTask(t, task.Id)
-	assert.Equal(t, chargedQuota, persisted.Quota)
+	assert.Zero(t, persisted.Quota)
 	assert.Zero(t, persisted.TokenId)
-	assert.Equal(t, channelID, persisted.BillingChannelId)
+	assert.Zero(t, persisted.BillingChannelId)
+	assert.Zero(t, countLogs(t))
+}
 
-	seedChargedAccounting(t, userID, channelID, 0, chargedQuota, 1)
-	assert.True(t, RefundMidjourneyQuota(ctx, task, "token settlement failed"))
-	assert.Equal(t, initialUserQuota, getUserQuota(t, userID))
-	assert.Equal(t, initialTokenQuota, getTokenRemainQuota(t, tokenID))
-	usedQuota, requestCount := getUserUsageAccounting(t, userID)
-	assert.Zero(t, usedQuota)
-	assert.Equal(t, 1, requestCount)
-	assert.Zero(t, getChannelUsedQuota(t, channelID))
-	log := getLastLog(t)
-	require.NotNil(t, log)
-	assert.Zero(t, log.TokenId)
+func TestRecalculateInsufficientWalletDoesNotCreateDebt(t *testing.T) {
+	truncate(t)
+	ctx := context.Background()
+
+	const userID, tokenID, channelID = 54, 54, 54
+	// The initial reservation already consumed the wallet and token. Only the
+	// additional delta is unavailable, so the settlement must leave all values
+	// and the durable task marker unchanged.
+	seedUser(t, userID, 0)
+	seedToken(t, tokenID, userID, "sk-recalc-insufficient", 900)
+	seedChannel(t, channelID)
+	task := makeTask(userID, channelID, 100, tokenID, BillingSourceWallet, 0)
+	require.NoError(t, model.DB.Create(task).Error)
+
+	RecalculateTaskQuota(ctx, task, 150, common.NewMessage("actual usage exceeded reservation"))
+
+	assert.Equal(t, 0, getUserQuota(t, userID))
+	assert.Equal(t, 900, getTokenRemainQuota(t, tokenID))
+	assert.Equal(t, 0, getTokenUsedQuota(t, tokenID))
+	assert.Equal(t, 100, task.Quota)
+	assert.Equal(t, int64(0), countLogs(t))
 }
 
 func TestPrepareMidjourneyTaskBillingRejectsSubscriptionBeforeCharge(t *testing.T) {

@@ -140,6 +140,11 @@ type RelayInfo struct {
 	// Billing 是计费会话，封装了预扣费/结算/退款的统一生命周期。
 	// 初始免费组可为 nil；若 auto 重试切换到付费组，会在发送前创建。
 	Billing BillingSettler
+	// MidjourneyQuotaReserved records a legacy Midjourney reservation made
+	// before the upstream request. The legacy task row is persisted only after
+	// the upstream response, so the reservation must be released on every
+	// pre-persistence failure path.
+	MidjourneyQuotaReserved int
 	// A realtime response may already have been charged despite a lost
 	// commit acknowledgement. Neither cleanup nor the final bill may replay it.
 	RealtimeCommitUnknown bool

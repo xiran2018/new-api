@@ -2,6 +2,7 @@ package controller
 
 import (
 	"net/http"
+	"sort"
 
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/service"
@@ -9,6 +10,7 @@ import (
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm/clause"
 )
 
 func GetGroups(c *gin.Context) {
@@ -21,6 +23,88 @@ func GetGroups(c *gin.Context) {
 		"message": "",
 		"data":    groupNames,
 	})
+}
+
+// GetRateLimitGroupOptions returns the distinct groups that can be selected by
+// the administrator when creating a model request rate-limit rule. User and
+// token groups intentionally remain separate even when they have the same
+// display name.
+func GetRateLimitGroupOptions(c *gin.Context) {
+	userGroups := make([]string, 0)
+	tokenGroups := make([]string, 0)
+	type groupRow struct {
+		Group string `gorm:"column:group"`
+	}
+	var userRows []groupRow
+	var tokenRows []groupRow
+
+	groupColumn := clause.Column{Name: "group"}
+	if err := model.DB.Model(&model.User{}).
+		Select(groupColumn).
+		Where(clause.Neq{Column: groupColumn, Value: ""}).
+		Distinct(groupColumn).
+		Find(&userRows).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"success": false, "message": err.Error()})
+		return
+	}
+	if err := model.DB.Model(&model.Token{}).
+		Select(groupColumn).
+		Where(clause.Neq{Column: groupColumn, Value: ""}).
+		Distinct(groupColumn).
+		Find(&tokenRows).Error; err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"success": false, "message": err.Error()})
+		return
+	}
+	for _, row := range userRows {
+		userGroups = append(userGroups, row.Group)
+	}
+	for _, row := range tokenRows {
+		tokenGroups = append(tokenGroups, row.Group)
+	}
+
+	// Include configured billing groups as choices. This keeps the selector
+	// useful on a fresh installation before any user/token has been created in
+	// a non-default group.
+	for groupName := range ratio_setting.GetGroupRatioCopy() {
+		if groupName != "" {
+			userGroups = append(userGroups, groupName)
+			tokenGroups = append(tokenGroups, groupName)
+		}
+	}
+	for groupName := range setting.GetUserUsableGroupsCopy() {
+		if groupName != "" {
+			userGroups = append(userGroups, groupName)
+			tokenGroups = append(tokenGroups, groupName)
+		}
+	}
+
+	userGroups = uniqueSortedStrings(userGroups)
+	tokenGroups = uniqueSortedStrings(tokenGroups)
+	c.JSON(http.StatusOK, gin.H{
+		"success": true,
+		"message": "",
+		"data": gin.H{
+			"user_groups":  userGroups,
+			"token_groups": tokenGroups,
+		},
+	})
+}
+
+func uniqueSortedStrings(values []string) []string {
+	seen := make(map[string]struct{}, len(values))
+	result := make([]string, 0, len(values))
+	for _, value := range values {
+		if value == "" {
+			continue
+		}
+		if _, ok := seen[value]; ok {
+			continue
+		}
+		seen[value] = struct{}{}
+		result = append(result, value)
+	}
+	sort.Strings(result)
+	return result
 }
 
 func GetUserGroups(c *gin.Context) {

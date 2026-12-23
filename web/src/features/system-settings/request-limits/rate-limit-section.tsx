@@ -279,7 +279,7 @@ export function RateLimitSection({ defaultValues }: RateLimitSectionProps) {
                       name={field.name}
                       onBlur={field.onBlur}
                       textareaRef={field.ref}
-                      placeholder={`{\n  "default": [200, 100],\n  "vip": [0, 1000]\n}`}
+                      placeholder={`{\n  "user:default": [200, 100],\n  "token:vip": [0, 1000]\n}`}
                       aria-invalid={Boolean(
                         form.formState.errors.ModelRequestRateLimitGroup
                       )}
@@ -297,7 +297,12 @@ export function RateLimitSection({ defaultValues }: RateLimitSectionProps) {
                         </li>
                         <li>
                           {t('Example:')}{' '}
-                          {`{"default": [200, 100], "vip": [0, 1000]}`}
+                          {`{"user:default": [200, 100], "token:vip": [0, 1000]}`}
+                        </li>
+                        <li>
+                          {t(
+                            'Use user:group for user groups and token:group for token groups; old unprefixed keys remain supported'
+                          )}
                         </li>
                         <li>
                           {t(

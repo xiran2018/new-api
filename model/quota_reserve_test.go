@@ -1,6 +1,7 @@
 package model
 
 import (
+	"fmt"
 	"math"
 	"testing"
 	"time"
@@ -136,6 +137,67 @@ func TestRedisBatchReserveNeverFallsBackToStaleDatabaseBalance(t *testing.T) {
 	reloadedToken := getTokenFromDB(t, token.Id)
 	assert.Equal(t, 2, reloadedToken.RemainQuota)
 	assert.Equal(t, 7, reloadedToken.UsedQuota)
+}
+
+func TestWalletSettlementRejectsInsufficientBalanceWithoutMutation(t *testing.T) {
+	truncateTables(t)
+	resetBatchUpdateTestState(t)
+	common.RedisEnabled = false
+
+	user := createReserveTestUser(t, 10)
+	token := createReserveTestToken(t, 10)
+
+	err := SettleWalletQuota(user.Id, 11, &SettlementToken{ID: token.Id, Key: token.Key})
+	require.ErrorIs(t, err, ErrInsufficientUserQuota)
+	assert.Equal(t, 10, getUserQuotaFromDB(t, user.Id))
+	storedToken := getTokenFromDB(t, token.Id)
+	assert.Equal(t, 10, storedToken.RemainQuota)
+	assert.Zero(t, storedToken.UsedQuota)
+}
+
+func TestWalletSettlementRollsBackWalletWhenTokenWriteFails(t *testing.T) {
+	truncateTables(t)
+	resetBatchUpdateTestState(t)
+	common.RedisEnabled = false
+
+	user := createReserveTestUser(t, 100)
+	token := createReserveTestToken(t, 100)
+	require.NoError(t, DB.Exec(fmt.Sprintf(`
+		CREATE TRIGGER fail_settlement_token_update
+		BEFORE UPDATE ON tokens
+		WHEN OLD.id = %d
+		BEGIN
+			SELECT RAISE(ABORT, 'forced token settlement failure');
+		END;
+	`, token.Id)).Error)
+	t.Cleanup(func() { DB.Exec("DROP TRIGGER IF EXISTS fail_settlement_token_update") })
+
+	err := SettleWalletQuota(user.Id, 30, &SettlementToken{ID: token.Id, Key: token.Key})
+	require.Error(t, err)
+	assert.Equal(t, 100, getUserQuotaFromDB(t, user.Id))
+	storedToken := getTokenFromDB(t, token.Id)
+	assert.Equal(t, 100, storedToken.RemainQuota)
+	assert.Zero(t, storedToken.UsedQuota)
+}
+
+func TestBatchWalletSettlementRejectsInsufficientBalance(t *testing.T) {
+	truncateTables(t)
+	resetBatchUpdateTestState(t)
+	server := useUserCacheMiniRedis(t)
+	defer server.Close()
+	common.BatchUpdateEnabled = true
+
+	user := createReserveTestUser(t, 10)
+	token := createReserveTestToken(t, 10)
+	require.NoError(t, populateUserCache(user))
+	_, err := cacheInitToken(token)
+	require.NoError(t, err)
+
+	err = SettleWalletQuota(user.Id, 11, &SettlementToken{ID: token.Id, Key: token.Key})
+	require.ErrorIs(t, err, ErrInsufficientUserQuota)
+	assert.Equal(t, 10, getUserQuotaFromDB(t, user.Id))
+	assert.Empty(t, batchUpdateStores[BatchUpdateTypeUserQuota])
+	assert.Equal(t, 10, getTokenFromDB(t, token.Id).RemainQuota)
 }
 
 func TestWalletSettlementPreservesRedisReservations(t *testing.T) {

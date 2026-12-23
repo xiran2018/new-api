@@ -36,6 +36,26 @@ type RateLimitVisualEditorProps = {
 
 type RateLimitEntry = RateLimitEntryData
 
+function getGroupType(groupName: string) {
+  if (groupName.startsWith('user:')) return 'user'
+  if (groupName.startsWith('token:')) return 'token'
+  return 'legacy'
+}
+
+function getGroupTypeLabel(groupName: string, t: (key: string) => string) {
+  const groupType = getGroupType(groupName)
+  if (groupType === 'user') return t('User group')
+  if (groupType === 'token') return t('Token group')
+  return t('Legacy group')
+}
+
+function getDisplayGroupName(groupName: string) {
+  if (groupName.startsWith('user:') || groupName.startsWith('token:')) {
+    return groupName.slice(groupName.indexOf(':') + 1)
+  }
+  return groupName
+}
+
 export function RateLimitVisualEditor({
   value,
   onChange,
@@ -153,7 +173,14 @@ export function RateLimitVisualEditor({
             id: 'group',
             header: t('Group Name'),
             cellClassName: 'font-medium',
-            cell: (limit) => limit.groupName,
+            cell: (limit) => (
+              <div className='flex flex-col'>
+                <span>{getDisplayGroupName(limit.groupName)}</span>
+                <span className='text-muted-foreground text-xs'>
+                  {getGroupTypeLabel(limit.groupName, t)}
+                </span>
+              </div>
+            ),
           },
           {
             id: 'max-requests',

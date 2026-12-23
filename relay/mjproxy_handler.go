@@ -2,6 +2,7 @@ package relay
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -212,20 +213,13 @@ func RelaySwapFace(c *gin.Context, info *relaycommon.RelayInfo) *dto.MidjourneyR
 		}
 	}
 
-	userQuota, err := model.GetUserQuota(info.UserId, false)
-	if err != nil {
-		return &dto.MidjourneyResponse{
-			Code:        4,
-			Description: err.Error(),
+	if err := service.PreConsumeMidjourneyQuota(info, priceData.Quota); err != nil {
+		if errors.Is(err, model.ErrInsufficientUserQuota) {
+			return service.MidjourneyErrorWrapper(constant.MjRequestError, "quota_not_enough")
 		}
+		return service.MidjourneyErrorWrapper(constant.MjRequestError, err.Error())
 	}
-
-	if userQuota-priceData.Quota < 0 {
-		return &dto.MidjourneyResponse{
-			Code:        4,
-			Description: "quota_not_enough",
-		}
-	}
+	defer service.RefundMidjourneyQuotaReservation(info)
 	requestURL := getMjRequestPath(c.Request.URL.String())
 	baseURL := c.GetString("base_url")
 	fullRequestURL := fmt.Sprintf("%s%s", baseURL, requestURL)
@@ -535,19 +529,14 @@ func RelayMidjourneySubmit(c *gin.Context, relayInfo *relaycommon.RelayInfo) *dt
 		}
 	}
 
-	userQuota, err := model.GetUserQuota(relayInfo.UserId, false)
-	if err != nil {
-		return &dto.MidjourneyResponse{
-			Code:        4,
-			Description: err.Error(),
+	if consumeQuota {
+		if err := service.PreConsumeMidjourneyQuota(relayInfo, priceData.Quota); err != nil {
+			if errors.Is(err, model.ErrInsufficientUserQuota) {
+				return service.MidjourneyErrorWrapper(constant.MjRequestError, "quota_not_enough")
+			}
+			return service.MidjourneyErrorWrapper(constant.MjRequestError, err.Error())
 		}
-	}
-
-	if consumeQuota && userQuota-priceData.Quota < 0 {
-		return &dto.MidjourneyResponse{
-			Code:        4,
-			Description: "quota_not_enough",
-		}
+		defer service.RefundMidjourneyQuotaReservation(relayInfo)
 	}
 
 	service.RequestPolicy(c).BeginAttempt(&model.Channel{Id: c.GetInt("channel_id")}, relayInfo.UsingGroup)

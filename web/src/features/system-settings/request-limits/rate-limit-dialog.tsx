@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { zodResolver } from '@hookform/resolvers/zod'
-import { useEffect } from 'react'
+import { useEffect, useState } from 'react'
 import { useForm } from 'react-hook-form'
 import { useTranslation } from 'react-i18next'
 import * as z from 'zod'
@@ -34,6 +34,16 @@ import {
   FormMessage,
 } from '@/components/ui/form'
 import { Input } from '@/components/ui/input'
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectLabel,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
+import { api } from '@/lib/api'
 
 const rateLimitDialogSchema = z.object({
   groupName: z.string().min(1, 'Group name is required'),
@@ -64,6 +74,16 @@ type RateLimitDialogProps = {
   editData?: RateLimitEntryData | null
 }
 
+function formatGroupLabel(groupName: string, t: (key: string) => string) {
+  if (groupName.startsWith('user:')) {
+    return `${t('User group')}: ${groupName.slice(5)}`
+  }
+  if (groupName.startsWith('token:')) {
+    return `${t('Token group')}: ${groupName.slice(6)}`
+  }
+  return `${t('Legacy group')}: ${groupName}`
+}
+
 export function RateLimitDialog({
   open,
   onOpenChange,
@@ -72,6 +92,28 @@ export function RateLimitDialog({
 }: RateLimitDialogProps) {
   const { t } = useTranslation()
   const isEditMode = !!editData
+  const [groupOptions, setGroupOptions] = useState<{
+    user: string[]
+    token: string[]
+  }>({ user: [], token: [] })
+
+  useEffect(() => {
+    if (!open) return
+    api
+      .get('/api/group/rate-limit-options')
+      .then((response) => {
+        const data = response.data?.data ?? {}
+        setGroupOptions({
+          user: Array.isArray(data.user_groups) ? data.user_groups : [],
+          token: Array.isArray(data.token_groups) ? data.token_groups : [],
+        })
+      })
+      .catch(() => {
+        // Existing JSON configurations remain editable even when the option
+        // endpoint is temporarily unavailable.
+        setGroupOptions({ user: [], token: [] })
+      })
+  }, [open])
 
   const form = useForm<RateLimitDialogFormValues>({
     resolver: zodResolver(rateLimitDialogSchema),
@@ -141,16 +183,64 @@ export function RateLimitDialog({
               <FormItem>
                 <FormLabel>{t('Group Name')}</FormLabel>
                 <FormControl>
-                  <Input
-                    placeholder={t('e.g., default, vip, premium')}
-                    {...field}
+                  <Select
+                    value={field.value}
+                    onValueChange={field.onChange}
                     disabled={isEditMode}
-                  />
+                  >
+                    <SelectTrigger className='w-full'>
+                      <SelectValue placeholder={t('Select a group')} />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {groupOptions.user.length > 0 && (
+                        <SelectGroup>
+                          <SelectLabel>{t('User groups')}</SelectLabel>
+                          {groupOptions.user.map((name) => (
+                            <SelectItem
+                              key={`user:${name}`}
+                              value={`user:${name}`}
+                            >
+                              {name}
+                            </SelectItem>
+                          ))}
+                        </SelectGroup>
+                      )}
+                      {groupOptions.token.length > 0 && (
+                        <SelectGroup>
+                          <SelectLabel>{t('Token groups')}</SelectLabel>
+                          {groupOptions.token.map((name) => (
+                            <SelectItem
+                              key={`token:${name}`}
+                              value={`token:${name}`}
+                            >
+                              {name}
+                            </SelectItem>
+                          ))}
+                        </SelectGroup>
+                      )}
+                      {editData &&
+                        ![
+                          ...groupOptions.user.map((name) => `user:${name}`),
+                          ...groupOptions.token.map((name) => `token:${name}`),
+                        ].includes(editData.groupName) && (
+                          <SelectGroup>
+                            <SelectLabel>
+                              {t('Legacy configuration')}
+                            </SelectLabel>
+                            <SelectItem value={editData.groupName}>
+                              {formatGroupLabel(editData.groupName, t)}
+                            </SelectItem>
+                          </SelectGroup>
+                        )}
+                    </SelectContent>
+                  </Select>
                 </FormControl>
                 <FormDescription>
                   {isEditMode
-                    ? t('Group name cannot be changed when editing.')
-                    : t('Unique identifier for this group.')}
+                    ? t('Group selection cannot be changed when editing.')
+                    : t(
+                        'Select whether this is a user group or a token group.'
+                      )}
                 </FormDescription>
                 <FormMessage />
               </FormItem>

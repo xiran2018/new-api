@@ -8,6 +8,10 @@ import (
 	"gorm.io/gorm"
 )
 
+// ErrInsufficientUserQuota indicates that a wallet reservation or settlement
+// could not be covered by the user's current balance.
+var ErrInsufficientUserQuota = errors.New("user quota insufficient")
+
 type cacheQuotaResult int
 
 const (
@@ -153,6 +157,19 @@ func reserveUserQuotaDB(id int, quota int) (bool, error) {
 		Where("id = ? AND quota >= ?", id, quota).
 		Update("quota", gorm.Expr("quota - ?", quota))
 	return result.RowsAffected == 1, result.Error
+}
+
+func reserveUserQuotaTx(tx *gorm.DB, id int, quota int) error {
+	result := tx.Model(&User{}).
+		Where("id = ? AND quota >= ?", id, quota).
+		Update("quota", gorm.Expr("quota - ?", quota))
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected != 1 {
+		return ErrInsufficientUserQuota
+	}
+	return nil
 }
 
 func reserveTokenQuotaDB(id int, quota int) (bool, error) {

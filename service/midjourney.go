@@ -30,6 +30,60 @@ func CovertMjpActionToModelName(mjAction string) string {
 	return modelName
 }
 
+// PreConsumeMidjourneyQuota reserves both the user's wallet and the API token
+// before a legacy Midjourney request is sent upstream.
+func PreConsumeMidjourneyQuota(relayInfo *relaycommon.RelayInfo, quota int) error {
+	if relayInfo == nil {
+		return errors.New("relay info is nil")
+	}
+	if quota < 0 {
+		return errors.New("quota cannot be negative")
+	}
+	if quota == 0 || relayInfo.IsPlayground {
+		return nil
+	}
+	reserved, err := model.TryReserveUserQuota(relayInfo.UserId, quota)
+	if err != nil {
+		return err
+	}
+	if !reserved {
+		return model.ErrInsufficientUserQuota
+	}
+	if relayInfo.TokenId == 0 || relayInfo.TokenKey == "" {
+		_ = model.IncreaseUserQuota(relayInfo.UserId, quota, false)
+		return errors.New("token identity is missing")
+	}
+	tokenReserved, err := model.TryReserveTokenQuota(relayInfo.TokenId, relayInfo.TokenKey, quota, relayInfo.TokenUnlimited)
+	if err != nil {
+		_ = model.IncreaseUserQuota(relayInfo.UserId, quota, false)
+		return err
+	}
+	if !tokenReserved {
+		_ = model.IncreaseUserQuota(relayInfo.UserId, quota, false)
+		return errors.New("token quota insufficient")
+	}
+	relayInfo.MidjourneyQuotaReserved = quota
+	return nil
+}
+
+// RefundMidjourneyQuotaReservation releases a legacy Midjourney reservation
+// that has not yet been committed to a persisted task. It is idempotent.
+func RefundMidjourneyQuotaReservation(relayInfo *relaycommon.RelayInfo) {
+	if relayInfo == nil || relayInfo.MidjourneyQuotaReserved <= 0 {
+		return
+	}
+	quota := relayInfo.MidjourneyQuotaReserved
+	relayInfo.MidjourneyQuotaReserved = 0
+	if err := model.IncreaseUserQuota(relayInfo.UserId, quota, false); err != nil {
+		common.SysLog(common.LogText("failed to refund Midjourney wallet reservation: %s", err))
+	}
+	if !relayInfo.IsPlayground && relayInfo.TokenId > 0 && relayInfo.TokenKey != "" {
+		if err := model.IncreaseTokenQuota(relayInfo.TokenId, relayInfo.TokenKey, quota); err != nil {
+			common.SysLog(common.LogText("failed to refund Midjourney token reservation: %s", err))
+		}
+	}
+}
+
 // PrepareMidjourneyTaskBilling sets the durable refund marker before the task is inserted.
 func PrepareMidjourneyTaskBilling(relayInfo *relaycommon.RelayInfo, task *model.Midjourney, quota int, shouldBill bool) (bool, error) {
 	if task == nil {
@@ -56,12 +110,19 @@ func PrepareMidjourneyTaskBilling(relayInfo *relaycommon.RelayInfo, task *model.
 	if relayInfo.ChannelMeta != nil && relayInfo.ChannelId > 0 {
 		task.BillingChannelId = relayInfo.ChannelId
 	}
+	// Persist the token identity together with the durable quota marker before
+	// settlement. If the later billing-state update fails, recovery can still
+	// refund both wallet and token from the inserted task row.
+	if !relayInfo.IsPlayground {
+		task.TokenId = relayInfo.TokenId
+	}
 	return true, nil
 }
 
 // SettleMidjourneyTaskBilling charges a persisted legacy task and records the applied stages.
 func SettleMidjourneyTaskBilling(relayInfo *relaycommon.RelayInfo, task *model.Midjourney, prepared bool) (bool, error) {
 	if !prepared {
+		RefundMidjourneyQuotaReservation(relayInfo)
 		return false, nil
 	}
 	if relayInfo == nil {
@@ -71,9 +132,35 @@ func SettleMidjourneyTaskBilling(relayInfo *relaycommon.RelayInfo, task *model.M
 		return false, errors.New("Midjourney task must be persisted before billing")
 	}
 
-	// Legacy Midjourney persists a separate refund marker for each applied
-	// stage, including the case where only the wallet was charged.
-	billingErr := model.DecreaseUserQuota(relayInfo.UserId, task.Quota, false)
+	// Legacy Midjourney normally arrives here with a reservation made before
+	// the upstream request. Keep the fallback settlement for old callers, but
+	// make that path strict as well.
+	billingErr := error(nil)
+	if relayInfo.MidjourneyQuotaReserved > 0 {
+		if relayInfo.MidjourneyQuotaReserved != task.Quota {
+			RefundMidjourneyQuotaReservation(relayInfo)
+			return false, errors.New("Midjourney reservation does not match task quota")
+		}
+		relayInfo.MidjourneyQuotaReserved = 0
+	} else {
+		reserved, err := model.TryReserveUserQuota(relayInfo.UserId, task.Quota)
+		if err != nil {
+			billingErr = err
+		} else if !reserved {
+			billingErr = model.ErrInsufficientUserQuota
+		}
+		if billingErr == nil && !relayInfo.IsPlayground {
+			reservedToken, err := model.TryReserveTokenQuota(relayInfo.TokenId, relayInfo.TokenKey, task.Quota, relayInfo.TokenUnlimited)
+			if err != nil {
+				billingErr = err
+			} else if !reservedToken {
+				billingErr = errors.New("token quota insufficient")
+			}
+			if billingErr != nil {
+				_ = model.IncreaseUserQuota(relayInfo.UserId, task.Quota, false)
+			}
+		}
+	}
 	if billingErr != nil {
 		task.Quota = 0
 		task.TokenId = 0
@@ -86,10 +173,7 @@ func SettleMidjourneyTaskBilling(relayInfo *relaycommon.RelayInfo, task *model.M
 
 	task.TokenId = 0
 	if !relayInfo.IsPlayground {
-		billingErr = model.DecreaseTokenQuota(relayInfo.TokenId, relayInfo.TokenKey, task.Quota)
-		if billingErr == nil {
-			task.TokenId = relayInfo.TokenId
-		}
+		task.TokenId = relayInfo.TokenId
 	}
 	if billingErr == nil && task.Quota != 0 {
 		checkAndSendQuotaNotify(relayInfo)

@@ -83,7 +83,7 @@ func settlementTransaction(apply func(*gorm.DB) error) error {
 	return err
 }
 
-// SettleWalletQuota charges the full difference, including wallet arrears.
+// SettleWalletQuota applies the final difference without creating new wallet arrears.
 func SettleWalletQuota(userID, delta int, token *SettlementToken) error {
 	if delta == 0 {
 		return nil
@@ -107,9 +107,19 @@ func settleQuota(delta int64, token *SettlementToken, walletID int, subscription
 	// own queue and must never reconstruct a Redis balance from that queue.
 	if common.BatchUpdateEnabled {
 		if subscription == nil {
-			addNewRecord(BatchUpdateTypeUserQuota, walletID, -int(delta))
-			if err := cacheDecrUserQuota(walletID, delta); err != nil {
-				common.SysError(common.LogText("failed to sync settlement for user %d: %s", walletID, err))
+			if delta > 0 {
+				reserved, err := TryReserveUserQuota(walletID, int(delta))
+				if err != nil {
+					return err
+				}
+				if !reserved {
+					return ErrInsufficientUserQuota
+				}
+			} else {
+				addNewRecord(BatchUpdateTypeUserQuota, walletID, -int(delta))
+				if err := cacheDecrUserQuota(walletID, delta); err != nil {
+					common.SysError(common.LogText("failed to sync settlement for user %d: %s", walletID, err))
+				}
 			}
 		} else if err := settlementTransaction(subscription); err != nil {
 			return err
@@ -135,7 +145,7 @@ func settleQuota(delta int64, token *SettlementToken, walletID int, subscription
 			case subscription != nil:
 				err = subscription(tx)
 			case delta > 0:
-				err = applyUserQuotaDelta(tx, walletID, -int(delta))
+				err = reserveUserQuotaTx(tx, walletID, int(delta))
 			default:
 				err = increaseUserQuota(tx, walletID, -int(delta))
 			}
