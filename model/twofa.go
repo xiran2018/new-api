@@ -3,9 +3,12 @@ package model
 import (
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/pquerna/otp"
+	"github.com/pquerna/otp/totp"
 
 	"gorm.io/gorm"
 )
@@ -18,8 +21,8 @@ type TwoFA struct {
 	IsEnabled      bool           `json:"is_enabled"`
 	FailedAttempts int            `json:"failed_attempts" gorm:"default:0"`
 	LockedUntil    *time.Time     `json:"locked_until,omitempty"`
+	LastUsedStep   int64          `json:"-" gorm:"not null;default:0"` // Recovery codes update LastUsedAt, never this counter.
 	LastUsedAt     *time.Time     `json:"last_used_at,omitempty"`
-	LastUsedStep   int64          `json:"-" gorm:"not null;default:0"`
 	CreatedAt      time.Time      `json:"created_at"`
 	UpdatedAt      time.Time      `json:"updated_at"`
 	DeletedAt      gorm.DeletedAt `json:"-" gorm:"index"`
@@ -63,8 +66,6 @@ func IsTwoFAEnabled(userId int) (bool, error) {
 	return twoFA != nil && twoFA.IsEnabled, nil
 }
 
-// A backup code or failure reset can be working with an older snapshot.
-// Only a successful TOTP verification may advance last_used_step.
 func (t *TwoFA) updateUsageState() error {
 	if t.Id == 0 {
 		return errors.New("2FA record ID is empty")
@@ -278,39 +279,46 @@ func disableTwoFAWithAuthVersion(userId int, identity *AuthSessionIdentity) erro
 
 // ValidateTOTPAndUpdateUsage 验证TOTP并更新使用记录
 func (t *TwoFA) ValidateTOTPAndUpdateUsage(code string) (bool, error) {
-	return t.validateTOTPAndUpdateUsageAt(code, time.Now())
-}
-
-func (t *TwoFA) validateTOTPAndUpdateUsageAt(code string, now time.Time) (bool, error) {
-	if t.LockedUntil != nil && now.Before(*t.LockedUntil) {
+	// 检查是否被锁定
+	if t.IsLocked() {
 		return false, fmt.Errorf("the account is locked, retry after %v", t.LockedUntil.Format("2006-01-02 15:04:05"))
 	}
 
-	step, valid := common.ValidateTOTPCodeWithStep(t.Secret, code, now)
-	if !valid || step <= t.LastUsedStep {
+	if !t.IsEnabled {
+		return false, ErrTwoFANotEnabled
+	}
+	ok, err := t.consumeTOTP(DB, code)
+	if errors.Is(err, ErrTwoFACodeInvalid) {
 		return false, t.IncrementFailedAttempts()
 	}
+	return ok, err
+}
 
-	// The database is shared even when verifiers use independent caches.
-	// Recheck lockout and step on the write, including concurrent attempts.
-	result := DB.Model(&TwoFA{}).
-		Where("id = ? AND user_id = ? AND is_enabled = ? AND last_used_step < ?", t.Id, t.UserId, true, step).
+// consumeTOTP shares the same single-use boundary between initial activation
+// and subsequent checks. A duplicate valid submission is not a bad guess.
+func (t *TwoFA) consumeTOTP(tx *gorm.DB, code string) (bool, error) {
+	const period = 30
+	now := time.Now()
+	valid, err := totp.ValidateCustom(strings.ReplaceAll(code, " ", ""), t.Secret, now, totp.ValidateOpts{
+		Period: period, Digits: otp.DigitsSix, Algorithm: otp.AlgorithmSHA1,
+	})
+	if err != nil || !valid {
+		return false, ErrTwoFACodeInvalid
+	}
+	step := now.Unix() / period
+	write := tx.Model(&TwoFA{}).
+		Where("id = ? AND user_id = ? AND is_enabled = ?", t.Id, t.UserId, t.IsEnabled).
+		Where("last_used_step < ?", step).
 		Where("locked_until IS NULL OR locked_until <= ?", now).
 		Updates(map[string]any{
-			"failed_attempts": 0, "locked_until": nil,
-			"last_used_at": now, "last_used_step": step,
+			"is_enabled": true, "last_used_step": step, "last_used_at": now,
+			"locked_until": nil, "failed_attempts": 0,
 		})
-	if result.Error != nil {
-		return false, result.Error
+	if write.Error != nil || write.RowsAffected != 1 {
+		return false, write.Error
 	}
-	if result.RowsAffected == 0 {
-		return false, t.IncrementFailedAttempts()
-	}
-
-	t.FailedAttempts = 0
-	t.LockedUntil = nil
-	t.LastUsedAt = &now
-	t.LastUsedStep = step
+	t.IsEnabled, t.LastUsedStep, t.LastUsedAt = true, step, &now
+	t.FailedAttempts, t.LockedUntil = 0, nil
 	return true, nil
 }
 

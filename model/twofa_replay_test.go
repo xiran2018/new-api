@@ -18,10 +18,9 @@ func TestValidateTOTPAndUpdateUsageRejectsReplay(t *testing.T) {
 	twoFA := &TwoFA{UserId: 9911, Secret: secret, IsEnabled: true}
 	require.NoError(t, DB.Create(twoFA).Error)
 
-	now := time.Unix(1800000000, 0)
-	code, err := totp.GenerateCode(secret, now)
+	code, err := totp.GenerateCode(secret, time.Now())
 	require.NoError(t, err)
-	ok, err := twoFA.validateTOTPAndUpdateUsageAt(code, now)
+	ok, err := twoFA.ValidateTOTPAndUpdateUsage(code)
 	require.NoError(t, err)
 	require.True(t, ok)
 	require.Positive(t, twoFA.LastUsedStep)
@@ -40,10 +39,10 @@ func TestValidateTOTPAndUpdateUsageRejectsReplay(t *testing.T) {
 	require.NotNil(t, fresh)
 	assert.Equal(t, twoFA.LastUsedStep, fresh.LastUsedStep)
 
-	ok, err = fresh.validateTOTPAndUpdateUsageAt(code, now)
+	ok, err = fresh.ValidateTOTPAndUpdateUsage(code)
 	require.NoError(t, err)
 	assert.False(t, ok, "a TOTP code already accepted in the same time step must not be accepted again")
-	assert.Equal(t, 1, fresh.FailedAttempts)
+	assert.Equal(t, 0, fresh.FailedAttempts, "a valid replay is not a bad guess")
 
 	reloaded, err := GetTwoFAByUserId(twoFA.UserId)
 	require.NoError(t, err)
@@ -59,11 +58,10 @@ func TestTOTPConcurrentVerification(t *testing.T) {
 	var results [2]bool
 	var errs [2]error
 	var wg sync.WaitGroup
-	now := time.Unix(1800000000, 0)
-	code, err := totp.GenerateCode(factor.Secret, now)
+	code, err := totp.GenerateCode(factor.Secret, time.Now())
 	require.NoError(t, err)
 	for i := range copies {
-		wg.Go(func() { results[i], errs[i] = copies[i].validateTOTPAndUpdateUsageAt(code, now) })
+		wg.Go(func() { results[i], errs[i] = copies[i].ValidateTOTPAndUpdateUsage(code) })
 	}
 	wg.Wait()
 	for _, err := range errs {
@@ -73,7 +71,7 @@ func TestTOTPConcurrentVerification(t *testing.T) {
 	stored, err := GetTwoFAByUserId(factor.UserId)
 	require.NoError(t, err)
 	require.NotNil(t, stored)
-	assert.Equal(t, 1, stored.FailedAttempts)
+	assert.Equal(t, 0, stored.FailedAttempts, "a valid concurrent loser is not a bad guess")
 }
 
 func TestTOTPRequiresCurrentStep(t *testing.T) {

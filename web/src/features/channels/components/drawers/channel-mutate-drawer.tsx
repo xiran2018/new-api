@@ -173,7 +173,7 @@ import {
   CHANNEL_FORM_DEFAULT_VALUES,
   CHANNEL_TYPE_ADVANCED_CUSTOM,
   channelFormSchema,
-  channelRoutingFormSchema,
+  routingFormSchema,
   channelsQueryKeys,
   getAdvancedCustomStats,
   transformChannelToFormDefaults,
@@ -635,7 +635,7 @@ export function ChannelMutateDrawer({
   // Form setup
   const form = useForm<ChannelFormValues>({
     resolver: zodResolver(
-      sensitiveLocked ? channelRoutingFormSchema : channelFormSchema
+      sensitiveLocked ? routingFormSchema : channelFormSchema
     ),
     defaultValues: CHANNEL_FORM_DEFAULT_VALUES,
   })
@@ -1777,7 +1777,6 @@ export function ChannelMutateDrawer({
       // Edited plugin settings are saved as values; untouched ones stay as
       // they were saved.
       if (
-        !sensitiveLocked &&
         data.type === CHANNEL_TYPE_TASK_PLUGIN &&
         pluginConfigSchema &&
         data.plugin_config_draft

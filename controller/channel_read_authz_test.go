@@ -83,7 +83,7 @@ func TestChannelReadHidesSensitiveFieldsFromReadersWithoutSensitiveWrite(t *test
 			assertNoChannelSecrets(t, adminRaw)
 			assert.Contains(t, adminRaw, "review-vendor")
 			assert.Contains(t, adminRaw, `pass_through_body_enabled\":true`)
-			assert.Contains(t, adminRaw, `has_param_override\":true`)
+			assert.Contains(t, adminRaw, `has_param_override":true`)
 			assert.Contains(t, adminRaw, "new-model")
 			assert.Contains(t, adminRaw, "old-model")
 
@@ -113,7 +113,7 @@ func TestChannelReadOverrideIndicatorWithoutSettings(t *testing.T) {
 			raw := callChannelReadHandler(t, GetChannel, "/api/channel/", 2, common.RoleAdminUser, gin.Param{Key: "id", Value: fmt.Sprint(channel.Id)})
 			require.Contains(t, raw, tc.name)
 			assert.NotContains(t, raw, "private-value")
-			assert.Equal(t, tc.want, strings.Contains(raw, `has_param_override\":true`))
+			assert.Equal(t, tc.want, strings.Contains(raw, `has_param_override":true`))
 		})
 	}
 }
