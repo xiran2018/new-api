@@ -39,21 +39,21 @@ func GetRateLimitGroupOptions(c *gin.Context) {
 	var tokenRows []groupRow
 
 	groupColumn := clause.Column{Name: "group"}
-	if err := model.DB.Model(&model.User{}).
-		Select(groupColumn).
-		Where(clause.Neq{Column: groupColumn, Value: ""}).
-		Distinct(groupColumn).
-		Find(&userRows).Error; err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"success": false, "message": err.Error()})
-		return
-	}
-	if err := model.DB.Model(&model.Token{}).
-		Select(groupColumn).
-		Where(clause.Neq{Column: groupColumn, Value: ""}).
-		Distinct(groupColumn).
-		Find(&tokenRows).Error; err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"success": false, "message": err.Error()})
-		return
+	// Database values supplement the configured groups. If a deployment is
+	// still starting up, or an older schema cannot be queried, configured
+	// groups are still returned so the administrator never gets an empty
+	// selector solely because this optional discovery query failed.
+	if model.DB != nil {
+		_ = model.DB.Model(&model.User{}).
+			Select(groupColumn).
+			Where(clause.Neq{Column: groupColumn, Value: ""}).
+			Distinct(groupColumn).
+			Find(&userRows).Error
+		_ = model.DB.Model(&model.Token{}).
+			Select(groupColumn).
+			Where(clause.Neq{Column: groupColumn, Value: ""}).
+			Distinct(groupColumn).
+			Find(&tokenRows).Error
 	}
 	for _, row := range userRows {
 		userGroups = append(userGroups, row.Group)

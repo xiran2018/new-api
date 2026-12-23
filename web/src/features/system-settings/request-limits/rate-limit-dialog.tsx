@@ -95,24 +95,54 @@ export function RateLimitDialog({
   const [groupOptions, setGroupOptions] = useState<{
     user: string[]
     token: string[]
-  }>({ user: [], token: [] })
+  }>({
+    // Render common configured groups immediately while the administrator
+    // endpoint is loading. The response replaces these with the exact list.
+    user: ['default', 'vip', 'svip'],
+    token: ['default', 'vip', 'svip'],
+  })
 
   useEffect(() => {
     if (!open) return
-    api
-      .get('/api/group/rate-limit-options')
-      .then((response) => {
+    const loadOptions = async () => {
+      try {
+        const response = await api.get('/api/group/rate-limit-options')
         const data = response.data?.data ?? {}
+        const user = Array.isArray(data.user_groups) ? data.user_groups : []
+        const token = Array.isArray(data.token_groups) ? data.token_groups : []
+        if (user.length > 0 || token.length > 0) {
+          setGroupOptions({ user, token })
+          return
+        }
+      } catch {
+        // Fall back to the long-standing group endpoint below.
+      }
+
+      try {
+        const response = await api.get('/api/group/')
+        const groups = Array.isArray(response.data?.data)
+          ? response.data.data.filter(
+              (group: unknown): group is string => typeof group === 'string'
+            )
+          : []
+        setGroupOptions(
+          groups.length > 0
+            ? { user: groups, token: groups }
+            : {
+                user: ['default', 'vip', 'svip'],
+                token: ['default', 'vip', 'svip'],
+              }
+        )
+      } catch {
+        // Keep a useful selector even while a newly started server is still
+        // warming up. Existing JSON entries remain editable separately.
         setGroupOptions({
-          user: Array.isArray(data.user_groups) ? data.user_groups : [],
-          token: Array.isArray(data.token_groups) ? data.token_groups : [],
+          user: ['default', 'vip', 'svip'],
+          token: ['default', 'vip', 'svip'],
         })
-      })
-      .catch(() => {
-        // Existing JSON configurations remain editable even when the option
-        // endpoint is temporarily unavailable.
-        setGroupOptions({ user: [], token: [] })
-      })
+      }
+    }
+    void loadOptions()
   }, [open])
 
   const form = useForm<RateLimitDialogFormValues>({
