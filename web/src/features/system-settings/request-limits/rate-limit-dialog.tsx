@@ -34,15 +34,6 @@ import {
   FormMessage,
 } from '@/components/ui/form'
 import { Input } from '@/components/ui/input'
-import {
-  Select,
-  SelectContent,
-  SelectGroup,
-  SelectItem,
-  SelectLabel,
-  SelectTrigger,
-  SelectValue,
-} from '@/components/ui/select'
 import { api } from '@/lib/api'
 
 const rateLimitDialogSchema = z.object({
@@ -213,57 +204,88 @@ export function RateLimitDialog({
               <FormItem>
                 <FormLabel>{t('Group Name')}</FormLabel>
                 <FormControl>
-                  <Select
-                    value={field.value}
-                    onValueChange={field.onChange}
+                  <select
+                    value={field.value || ''}
+                    onChange={(event) => field.onChange(event.target.value)}
                     disabled={isEditMode}
+                    className='border-input bg-background focus-visible:border-ring focus-visible:ring-ring/50 dark:bg-input/30 dark:hover:bg-input/50 h-8 w-full rounded-lg border px-2.5 text-sm outline-none focus-visible:ring-3 disabled:cursor-not-allowed disabled:opacity-50'
                   >
-                    <SelectTrigger className='w-full'>
-                      <SelectValue placeholder={t('Select a group')} />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {groupOptions.user.length > 0 && (
-                        <SelectGroup>
-                          <SelectLabel>{t('User groups')}</SelectLabel>
-                          {groupOptions.user.map((name) => (
-                            <SelectItem
-                              key={`user:${name}`}
-                              value={`user:${name}`}
-                            >
-                              {name}
-                            </SelectItem>
-                          ))}
-                        </SelectGroup>
+                    <option
+                      value=''
+                      disabled
+                      className='bg-white text-gray-900'
+                      style={{ color: '#111827', backgroundColor: '#ffffff' }}
+                    >
+                      {t('Select a group')}
+                    </option>
+                    {groupOptions.user.length > 0 && (
+                      <optgroup
+                        label={t('User groups')}
+                        className='bg-white text-gray-900'
+                        style={{ color: '#111827', backgroundColor: '#ffffff' }}
+                      >
+                        {groupOptions.user.map((name) => (
+                          <option
+                            key={`user:${name}`}
+                            value={`user:${name}`}
+                            className='bg-white text-gray-900'
+                            style={{
+                              color: '#111827',
+                              backgroundColor: '#ffffff',
+                            }}
+                          >
+                            {formatGroupLabel(`user:${name}`, t)}
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
+                    {groupOptions.token.length > 0 && (
+                      <optgroup
+                        label={t('Token groups')}
+                        className='bg-white text-gray-900'
+                        style={{ color: '#111827', backgroundColor: '#ffffff' }}
+                      >
+                        {groupOptions.token.map((name) => (
+                          <option
+                            key={`token:${name}`}
+                            value={`token:${name}`}
+                            className='bg-white text-gray-900'
+                            style={{
+                              color: '#111827',
+                              backgroundColor: '#ffffff',
+                            }}
+                          >
+                            {formatGroupLabel(`token:${name}`, t)}
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
+                    {editData &&
+                      ![
+                        ...groupOptions.user.map((name) => `user:${name}`),
+                        ...groupOptions.token.map((name) => `token:${name}`),
+                      ].includes(editData.groupName) && (
+                        <optgroup
+                          label={t('Legacy configuration')}
+                          className='bg-white text-gray-900'
+                          style={{
+                            color: '#111827',
+                            backgroundColor: '#ffffff',
+                          }}
+                        >
+                          <option
+                            value={editData.groupName}
+                            className='bg-white text-gray-900'
+                            style={{
+                              color: '#111827',
+                              backgroundColor: '#ffffff',
+                            }}
+                          >
+                            {formatGroupLabel(editData.groupName, t)}
+                          </option>
+                        </optgroup>
                       )}
-                      {groupOptions.token.length > 0 && (
-                        <SelectGroup>
-                          <SelectLabel>{t('Token groups')}</SelectLabel>
-                          {groupOptions.token.map((name) => (
-                            <SelectItem
-                              key={`token:${name}`}
-                              value={`token:${name}`}
-                            >
-                              {name}
-                            </SelectItem>
-                          ))}
-                        </SelectGroup>
-                      )}
-                      {editData &&
-                        ![
-                          ...groupOptions.user.map((name) => `user:${name}`),
-                          ...groupOptions.token.map((name) => `token:${name}`),
-                        ].includes(editData.groupName) && (
-                          <SelectGroup>
-                            <SelectLabel>
-                              {t('Legacy configuration')}
-                            </SelectLabel>
-                            <SelectItem value={editData.groupName}>
-                              {formatGroupLabel(editData.groupName, t)}
-                            </SelectItem>
-                          </SelectGroup>
-                        )}
-                    </SelectContent>
-                  </Select>
+                  </select>
                 </FormControl>
                 <FormDescription>
                   {isEditMode
